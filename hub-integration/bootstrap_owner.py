@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import subprocess
+import warnings
 from pathlib import Path, PurePosixPath
 
 NODE = r"""
@@ -63,18 +64,26 @@ def docker_ids(arguments, cwd):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--username', required=True)
+    parser.add_argument('--username')
     parser.add_argument('--label-owner-id', required=True)
     args = parser.parse_args()
-    username = args.username.strip().lower()
     if os.geteuid() != 0:
         raise RuntimeError('Run with sudo')
     root = Path('/opt/label-flow')
     hub = docker_ids(['ps','-q','--filter','label=com.scm.work-hub=app'],root)
     label = docker_ids(['compose','ps','-q','app'],root)
     owner = json.loads(subprocess.check_output(['docker','exec','-i',label,'python','-'],input=OWNER_QUERY,text=True))
-    if not owner or owner['id']!=args.label_owner_id or owner['email'].lower()!=username or not owner['active'] or owner['role']!='admin':
+    if not owner or owner['id']!=args.label_owner_id or not owner['active'] or owner['role']!='admin':
         raise RuntimeError('The selected account does not match the active label owner')
+    if args.username:
+        username=args.username.strip().lower()
+    else:
+        with open('/dev/tty','r+') as tty:
+            tty.write('HUB login ID (new or existing, 3-100 characters): ')
+            tty.flush()
+            username=tty.readline().strip().lower()
+    if not 3<=len(username)<=100:
+        raise RuntimeError('The HUB login ID must be 3-100 characters')
     stage = Path((root/'deploy/hub-sso-stage-path').read_text().strip()).resolve()
     if stage.parent!=root/'releases' or not (stage/'.sso-checked').is_file() or not (stage/'label/.label-sso-checked').is_file():
         raise RuntimeError('Both staged applications must pass their checks first')
@@ -121,9 +130,11 @@ def main():
     payload={'operation':'setup','username':username}
     if current is None:
         # Fail rather than fall back to echoed input when a controlling terminal is missing.
-        with open('/dev/tty','r+') as tty:
-            password=getpass.getpass('New HUB password (12-128 characters, hidden): ',stream=tty)
-            confirmation=getpass.getpass('Repeat new HUB password (hidden): ',stream=tty)
+        with warnings.catch_warnings():
+            warnings.simplefilter('error',getpass.GetPassWarning)
+            with open('/dev/tty','r+') as tty:
+                password=getpass.getpass('New HUB password (12-128 characters, hidden): ',stream=tty)
+                confirmation=getpass.getpass('Repeat new HUB password (hidden): ',stream=tty)
         if password!=confirmation or not 12<=len(password)<=128:
             raise RuntimeError('Passwords must match and be 12-128 characters; no account was created')
         payload['password']=password
