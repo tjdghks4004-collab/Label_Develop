@@ -62,6 +62,30 @@ def docker_ids(arguments, cwd):
     return values[0]
 
 
+def read_login_id():
+    # Text update mode (r+) is buffered and requires seeking on some Python versions.
+    with open('/dev/tty', 'w') as output, open('/dev/tty', 'r') as input_stream:
+        if not input_stream.isatty() or not output.isatty():
+            raise RuntimeError('An interactive SSH terminal is required')
+        output.write('HUB login ID (new or existing, 3-100 characters): ')
+        output.flush()
+        value = input_stream.readline()
+        if not value:
+            raise RuntimeError('No HUB login ID was entered')
+        return value.strip().lower()
+
+
+def read_password_pair():
+    with warnings.catch_warnings():
+        warnings.simplefilter('error', getpass.GetPassWarning)
+        with open('/dev/tty', 'w') as output:
+            if not output.isatty():
+                raise RuntimeError('An interactive SSH terminal is required')
+            password = getpass.getpass('New HUB password (12-128 characters, hidden): ', stream=output)
+            confirmation = getpass.getpass('Repeat new HUB password (hidden): ', stream=output)
+    return password, confirmation
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--username')
@@ -78,10 +102,7 @@ def main():
     if args.username:
         username=args.username.strip().lower()
     else:
-        with open('/dev/tty','r+') as tty:
-            tty.write('HUB login ID (new or existing, 3-100 characters): ')
-            tty.flush()
-            username=tty.readline().strip().lower()
+        username=read_login_id()
     if not 3<=len(username)<=100:
         raise RuntimeError('The HUB login ID must be 3-100 characters')
     stage = Path((root/'deploy/hub-sso-stage-path').read_text().strip()).resolve()
@@ -130,11 +151,7 @@ def main():
     payload={'operation':'setup','username':username}
     if current is None:
         # Fail rather than fall back to echoed input when a controlling terminal is missing.
-        with warnings.catch_warnings():
-            warnings.simplefilter('error',getpass.GetPassWarning)
-            with open('/dev/tty','r+') as tty:
-                password=getpass.getpass('New HUB password (12-128 characters, hidden): ',stream=tty)
-                confirmation=getpass.getpass('Repeat new HUB password (hidden): ',stream=tty)
+        password, confirmation=read_password_pair()
         if password!=confirmation or not 12<=len(password)<=128:
             raise RuntimeError('Passwords must match and be 12-128 characters; no account was created')
         payload['password']=password
