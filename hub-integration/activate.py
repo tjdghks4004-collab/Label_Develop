@@ -383,7 +383,8 @@ def activate(label_origin):
     private_root=ROOT/'deploy/hub-sso-private';private_root.mkdir(mode=0o700,exist_ok=True);os.chmod(private_root,0o700)
     private=private_root/recovery.name;private.mkdir(mode=0o700)
     secrets_by_module={key:secrets.token_hex(32) for key in ('label','packing')}
-    clients=json.loads(hub_env.get('HUB_SSO_CLIENTS','{}'))
+    clients=json.loads(hub_env.get('HUB_SSO_CLIENTS') or '{}')
+    if not isinstance(clients,dict):raise RuntimeError('HUB_SSO_CLIENTS must be a JSON object')
     for key,value in secrets_by_module.items():clients[key]={'secret':value,'callback':label_origin+'/auth/hub/callback'}
     config=private/'label.json'
     config.write_text(json.dumps({'origin':hub_origin,'clients':secrets_by_module}))
