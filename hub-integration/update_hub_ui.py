@@ -1,0 +1,100 @@
+"""Apply the card login and native whole-card navigation to a staged HUB UI.
+
+Only public UI assets are changed. No account, client key, or DB is read.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import tempfile
+from urllib.request import urlopen
+
+INTRO = '<div class="login-shell"><section class="login-intro" aria-label="SCM WORK 소개"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span><span>SCM WORK</span></a><div><p class="login-eyebrow">SCM WORKSPACE</p><h2>업무의 시작을<br>한 곳에서.</h2><p class="login-summary">라벨 관리부터 패킹리스트, 물류비와 체크리스트까지.<br>하나의 계정으로 필요한 업무에 접속하세요.</p></div><p class="login-caption">매일의 SCM 업무를 연결하는 워크스페이스</p></section>\n'
+CARDS = "  for (const module of active) {\n    const accessible = !!account && allowed(account, module.id);\n    const card = accessible ? systemLink(module, 'module-card module-link', '') : element('article', 'module-card module-locked');\n    card.replaceChildren();\n    if (!accessible) card.setAttribute('aria-disabled', 'true');\n    const top = element('div', 'module-top');\n    const mark = element('span', 'module-icon');\n    mark.append(icon(module.id));\n    top.append(mark, element('h3', '', module.name));\n    const footer = element('div', 'card-footer');\n    footer.append(element('span', '', accessible ? '바로가기' : '권한 없음'));\n    if (accessible) { const arrow = element('span', 'card-arrow', '↗'); arrow.setAttribute('aria-hidden', 'true'); footer.append(arrow); }\n    card.append(top, element('p', 'module-description', module.description), footer);\n    grid.append(card);\n  }\n"
+CSS = "/* HUB card login and whole-card navigation v1 */\nbody:has(#modules) { background:#f5f7fa; }\nbody:has(#modules) .workspace { padding-inline:28px; }\nbody:has(#modules) #main { max-width:none; min-height:calc(100svh - 56px); display:flex; flex-direction:column; gap:24px; padding:26px 0; }\nbody:has(#modules) .heading { margin:0; }\nbody:has(#modules) #active-section,body:has(#modules) #planned-section { display:flex; flex-direction:column; margin:0; }\nbody:has(#modules) #active-section { flex:1; min-height:240px; }\nbody:has(#modules) #planned-section { flex:1.7; min-height:340px; }\nbody:has(#modules) .module-grid { flex:1; grid-template-columns:repeat(4,minmax(0,1fr)); gap:18px; }\nbody:has(#modules) .module-card { padding:24px; border-radius:14px; min-height:210px; }\nbody:has(#modules) .module-top { flex-direction:column; align-items:flex-start; gap:16px; }\nbody:has(#modules) .module-link { cursor:pointer; transition:border-color .15s,box-shadow .15s; }\nbody:has(#modules) .module-link:hover { border-color:#d2a72d; box-shadow:0 8px 24px #2534440c; }\nbody:has(#modules) .module-link:focus-visible { outline:3px solid var(--focus); outline-offset:3px; }\nbody:has(#modules) .module-locked { background:#f9fafb; color:#697583; }\nbody:has(#modules) .module-description { margin:14px 0 22px; font-size:13px; line-height:1.7; color:#687482; }\nbody:has(#modules) .card-footer { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:auto; font-size:12px; color:#6d571a; }\nbody:has(#modules) .card-arrow { font-size:24px; line-height:1; }\nbody:has(#modules) .module-locked .card-footer { color:#87919b; }\nbody:has(#modules) .planned-grid { flex:1; grid-template-columns:repeat(3,minmax(0,1fr)); grid-auto-rows:minmax(145px,1fr); gap:18px; border:0; overflow:visible; }\nbody:has(#modules) .planned-item:nth-child(n) { flex-direction:column; align-items:flex-start; justify-content:space-between; gap:24px; min-height:145px; padding:24px; border:1px solid var(--line); border-radius:14px; background:white; color:#475666; font-size:16px; font-weight:650; }\nbody:has(#modules) .planned-item::after { content:'개발 예정'; padding:5px 10px; border-radius:6px; background:#f0f3f6; color:#788492; font-size:11px; font-weight:500; }\nbody:has(#login-form) { background:#f3f5f7; }\nbody:has(#login-form) > .sidebar,body:has(#login-form) .header { display:none; }\nbody:has(#login-form) .workspace { margin:0; padding:24px; }\nbody:has(#login-form) #main { max-width:none; margin:0; padding:0; }\n.login-shell { width:100%; min-height:calc(100svh - 48px); display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:center; overflow:hidden; border:1px solid #e1e7ef; border-radius:24px; background:white; box-shadow:0 16px 50px #23304108; }\n.login-intro { align-self:stretch; display:flex; flex-direction:column; justify-content:space-between; gap:48px; padding:clamp(32px,5vw,88px); background:#fff5ce; }\n.login-intro .brand { padding:0; font-size:21px; }\n.login-eyebrow { color:#8a6b22; font-size:12px; font-weight:700; letter-spacing:2px; }\n.login-intro h2 { font-size:clamp(36px,3.4vw,64px); line-height:1.3; letter-spacing:-2px; }\n.login-summary { margin-top:26px; color:#756a4b; font-size:15px; line-height:1.9; }\n.login-caption { margin:0; color:#92815a; font-size:12px; }\nbody:has(#login-form) .account-login { width:min(440px,100%); margin:0 auto; padding:48px 32px; border:0; border-radius:0; }\nbody:has(#login-form) .account-login h1 { font-size:30px; margin-bottom:28px; }\nbody:has(#login-form) .account-login label { margin:20px 0; font-size:14px; }\nbody:has(#login-form) .account-login input { height:50px; border-radius:9px; }\nbody:has(#login-form) .account-primary { height:50px; border-radius:9px; font-weight:700; }\nbody:has(#login-form) .account-text { margin-top:12px; min-height:40px; }\n@media(max-width:1250px) {\n body:has(#modules) .module-grid,body:has(#modules) .planned-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }\n body:has(#modules) #active-section,body:has(#modules) #planned-section { flex:none; min-height:0; }\n}\n@media(max-width:760px) {\n body:has(#modules) .workspace { padding-inline:16px; }\n body:has(#modules) #main { min-height:0; }\n body:has(#modules) .module-grid,body:has(#modules) .planned-grid { grid-template-columns:1fr; gap:12px; }\n body:has(#login-form) .workspace { padding:12px; }\n .login-shell { min-height:calc(100svh - 24px); grid-template-columns:1fr; border-radius:18px; }\n .login-intro { padding:28px; gap:24px; }\n .login-intro h2 { font-size:32px; letter-spacing:-1px; }\n .login-summary { margin:16px 0 0; font-size:13px; }\n .login-caption { display:none; }\n body:has(#login-form) .account-login { padding:30px 28px; }\n}\n@media(prefers-reduced-motion:reduce) { body:has(#modules) .module-link { transition:none; } }\n"
+
+
+def render_updates(public):
+    originals = {name: (public/name).read_bytes() for name in ('app.mjs','login.html','style.css')}
+    expected = {'app.mjs':'eb545ff7e7f06ff7978a0681547c5712f7c6c3b90d359f364d2df4fc58e1d17f',
+                'login.html':'3137e26c3a8ca20cde8377a22223a9ee29813a1667e70746a01c05e4ffb34106'}
+    for name, digest in expected.items():
+        if hashlib.sha256(originals[name]).hexdigest() != digest:
+            raise RuntimeError('Unexpected UI version: '+name+'; no files were changed')
+    app = originals['app.mjs'].decode()
+    start = app.index('  for (const module of active) {')
+    end = app.index('  for (const module of planned)', start)
+    app = app[:start] + CARDS + app[end:]
+    login = originals['login.html'].decode()
+    if login.count('<section class="account-login">') != 1 or login.count('</section></main>') != 1:
+        raise RuntimeError('Unexpected login structure')
+    login = login.replace('<section class="account-login">',INTRO+'<section class="account-login">').replace('</section></main>','</section></div></main>')
+    style = originals['style.css'].decode()
+    if '/* HUB card login and whole-card navigation v1 */' in style:
+        raise RuntimeError('UI theme already exists')
+    return originals, {'style.css': (style+'\n'+CSS).encode(), 'login.html':login.encode(), 'app.mjs':app.encode()}
+
+
+def install(public, contents, metadata):
+    for name, data in contents.items():
+        target = public/name
+        temporary = target.with_name(target.name+'.ui-new')
+        temporary.write_bytes(data)
+        st = metadata[name]
+        os.chmod(temporary, st.st_mode & 0o777)
+        os.chown(temporary, st.st_uid, st.st_gid)
+        os.replace(temporary,target)
+
+
+def run(command):
+    result = subprocess.run(command,capture_output=True,text=True)
+    if result.returncode:
+        raise RuntimeError('Command failed: '+' '.join(command[:2]))
+    return result.stdout
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--expected-host',required=True)
+    parser.add_argument('--backup-root',type=Path,required=True)
+    parser.add_argument('--origin',required=True)
+    args=parser.parse_args()
+    if os.geteuid()!=0 or socket.gethostname()!=args.expected_host:
+        raise SystemExit('STOP: Run as root on the expected HUB host.')
+    ids=run(['docker','ps','-q','--filter','label=com.scm.work-hub=app']).split()
+    if len(ids)!=1:raise RuntimeError('Expected one HUB container')
+    info=json.loads(run(['docker','inspect',ids[0]]))[0]
+    mounts=[m for m in info['Mounts'] if m['Destination']=='/hub-sso']
+    if len(mounts)!=1:raise RuntimeError('Unexpected HUB source mount')
+    public=Path(mounts[0]['Source'])/'public'
+    originals,updated=render_updates(public)
+    metadata={name:(public/name).stat() for name in originals}
+    recovery=Path(tempfile.mkdtemp(prefix='hub-ui-cards-',dir=args.backup_root))
+    os.chmod(recovery,0o700)
+    for name in originals:shutil.copy2(public/name,recovery/name)
+    check=public/'.ui-check.mjs'
+    if check.exists():raise RuntimeError('UI syntax-check file already exists')
+    try:
+        check.write_bytes(updated['app.mjs']);check.chmod(0o644)
+        run(['docker','exec',ids[0],'node','--check','/hub-sso/public/.ui-check.mjs'])
+    finally:check.unlink(missing_ok=True)
+    try:
+        install(public,updated,metadata)
+        for route,marker in (('/login',b'login-shell'),('/app.mjs',b'module-link'),('/style.css',b'whole-card navigation v1')):
+            with urlopen(args.origin+route,timeout=15) as response:
+                if response.status!=200 or marker not in response.read():
+                    raise RuntimeError('Public UI verification failed: '+route)
+    except BaseException:
+        install(public,originals,metadata)
+        print('ROLLBACK COMPLETE: previous UI restored.')
+        raise
+    print('PASS: full-screen card login and whole-card navigation deployed.')
+    print('BACKUP:',recovery)
+    print('No container restart or account/SSO configuration change was required.')
+
+
+if __name__=='__main__':main()
