@@ -34,7 +34,7 @@ class RegistrationTest(unittest.TestCase):
             (root / 'deploy/hub-sso.env').write_text(oldenv)
             oldactive = {'hub': 'old', 'label': 'label', 'hub_origin': 'https://hub.example', 'label_origin': 'https://label.example'}
             (root / 'deploy/hub-sso-active.json').write_text(json.dumps(oldactive))
-            (root / 'deploy/hub-owner-link.json').write_text(json.dumps({'id': 'master-id', 'username': 'master'}))
+            (root / 'deploy/hub-owner-link.json').write_text(json.dumps({'hub': {'id': 'master-id', 'username': 'master', 'role': 'master', 'active': True}, 'label_owner': {'id': 'owner-id'}, 'hub_backup': '/private/backup'}))
             (root / 'compose.override.yaml').write_text('original')
             helperpath = root / 'helper.py'; helperpath.write_text('# helper')
             info = {'Config': {'Env': ['HUB_SSO_CLIENTS=' + setting]}}
@@ -50,6 +50,7 @@ class RegistrationTest(unittest.TestCase):
                 calls.append('replace')
                 return 'new'
             def check(*args):
+                self.assertEqual(args[-1], {'id': 'master-id', 'username': 'master', 'owner_id': 'owner-id'})
                 calls.append('check')
                 if fail: raise RuntimeError('simulated HTTPS failure')
             def restore(engine, state, recovery):

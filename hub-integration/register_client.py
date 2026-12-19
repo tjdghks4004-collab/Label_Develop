@@ -50,7 +50,11 @@ def main():
     callback = helper.origin(args.logistics_origin) + '/auth/hub/callback'
     active_path = root / 'deploy/hub-sso-active.json'
     active = json.loads(active_path.read_text())
-    account = json.loads((root / 'deploy/hub-owner-link.json').read_text())
+    plan = json.loads((root / 'deploy/hub-owner-link.json').read_text())
+    account = {'id': plan['hub']['id'], 'username': plan['hub']['username'],
+               'owner_id': plan['label_owner']['id']}
+    if not all(isinstance(value, str) and value for value in account.values()):
+        raise RuntimeError('Invalid owner link plan')
     hub_id = helper.one_id(['docker', 'ps', '-q', '--filter', 'label=com.scm.work-hub=app'])
     label_id = helper.one_id(['docker', 'compose', 'ps', '-q', 'app'])
     hub, label = helper.inspect(hub_id), helper.inspect(label_id)
