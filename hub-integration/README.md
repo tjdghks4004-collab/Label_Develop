@@ -11,3 +11,25 @@ Every API requires current HUB authorization for its service: /api/packing and d
 Validate separately before switching services. check_staged.py must run inside a fresh container with only staged code mounted, a /tmp LABEL_DATA_DIR, and no production data volume or real client secrets. It starts a loopback fake HUB and tests the actual application import, HTTP exchange, replay checks, separate grants, company and menu preservation, explicit identity mapping, revocation, local disable and provider outage. Mock ASGI boundary tests run with `python3 -m unittest discover -s integrations/label -p 'test_*.py' -v`.
 
 Deployment and real account mapping remain pending until the staged image check succeeds. This directory contains adapter code and tests, not the private application source or any production data/configuration.
+
+## Activation
+
+After both real-image staging checks pass and `bootstrap_owner.py` creates the chosen HUB master and saves the explicit owner-link plan, run the pinned, checksum-verified `activate.py --label-origin https://your-label-host` as root on the same server. This is the step that restarts the HUB and label/packing application containers. The proxy container is left running.
+
+Activation verifies staged source hashes and compares the patched entry point/HTML with the live originals, checks that the selected master and label owner remain active, and makes fresh online SQLite backups. It generates separate service secrets in `deploy/hub-sso-private/`, preserves the existing company/role/menu assignments, and records the explicit UUID mapping in the existing audit trail. It preserves data mounts, service aliases, resource/security settings, and all unrelated Compose settings. Persisted Compose mounts keep the adapter active on subsequent label restarts. `deploy/hub-sso.env` is a protected environment file for later HUB deployments; pass it as `HUB_SSO_ENV_FILE` to the updated HUB installer.
+
+The activation check uses an isolated, short-lived administrator session to verify real HTTPS code exchange, label and packing scope separation, the mapped owner and global logout. The test session is deleted after the check and is limited to five minutes if an abnormal interruption prevents cleanup. It never asks for or logs the owner's password. Activation failures restore previous application containers and Compose configuration; it never replaces a live business DB with a backup automatically.
+
+The printed `RECOVERY` folder contains a standalone copy of the activation script and protected original container/configuration snapshots. Manual rollback is `sudo python3 /printed/recovery/activate.py --rollback /printed/recovery`. Old images, original source files and named data volumes are preserved. The label/packing service secrets are kept outside the backup folder so pruning old database backups does not remove the active configuration.
+
+This activation covers the HUB and the label/packing server. The logistics server requires its separate HUB integration deployment; it is not modified remotely by this script.
+
+Validation commands:
+
+```sh
+python3 -m unittest discover -s hub-integration -p 'test_*.py' -v
+python3 hub-integration/checks/check_docker_switch.py
+HUB_SOURCE_ROOT=/path/to/SCM_WORK_HUB python3 hub-integration/checks/check_https_sso.py
+```
+
+The explicit Docker checks create and remove only their own temporary containers, networks and volumes. The HTTPS check uses a temporary certificate trusted only within the test process and the real HUB code against an isolated label adapter fixture. No production data or secrets are used.
