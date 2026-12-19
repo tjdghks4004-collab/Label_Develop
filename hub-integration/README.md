@@ -33,3 +33,5 @@ HUB_SOURCE_ROOT=/path/to/SCM_WORK_HUB python3 hub-integration/checks/check_https
 ```
 
 The explicit Docker checks create and remove only their own temporary containers, networks and volumes. The HTTPS check uses a temporary certificate trusted only within the test process and the real HUB code against an isolated label adapter fixture. No production data or secrets are used.
+
+Compose 2.40.3 can render equivalent `security_opt` spellings from multiple files into an override that fails its own uniqueness validation when merged again. The activation tool canonicalizes equivalent security options, rejects conflicting `no-new-privileges` values, and writes list values with Compose's explicit `!override` tag. This replaces complete rendered lists rather than appending them a second time. Ordered command/entrypoint arguments are preserved. The regression test reproduces the rejection using real Compose and verifies both the fixed merge and a subsequent default `docker compose config` reload. Private command/API diagnostics are saved with mode 0600 instead of embedding potentially sensitive details in terminal errors.

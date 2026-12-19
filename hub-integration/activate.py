@@ -43,7 +43,8 @@ class Engine:
             response=connection.getresponse()
             raw=response.read()
             if not 200<=response.status<300:
-                raise RuntimeError('Docker API '+method+' '+path.split('?')[0]+' returned '+str(response.status))
+                details=diagnostic(raw.decode(errors='replace'))
+                raise RuntimeError('Docker API '+method+' '+path.split('?')[0]+' returned '+str(response.status)+(' (private diagnostics: '+str(details)+')' if details else ''))
             return json.loads(raw) if raw else None
         finally:
             connection.close()
@@ -52,11 +53,23 @@ class Engine:
         return self.request('POST','/containers/create?name='+quote(name,safe=''),spec)['Id']
 
 
+def diagnostic(text):
+    directory=ROOT/'deploy'
+    if not directory.is_dir():return None
+    path=directory/'hub-sso-diagnostics.log'
+    descriptor=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_APPEND,0o600)
+    os.fchmod(descriptor,0o600)
+    with os.fdopen(descriptor,'w') as stream:
+        stream.write('\n'+time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime())+'\n'+text[-16384:]+'\n')
+    return path
+
+
 def run(command, input=None, cwd=None):
     result=subprocess.run(command,input=input,text=True,capture_output=True,cwd=cwd)
     if result.returncode:
         # Do not expose Docker configuration, credentials or command input in errors.
-        raise RuntimeError('Command failed: '+command[0]+' '+command[1])
+        details=diagnostic(result.stderr)
+        raise RuntimeError('Command failed: '+command[0]+' '+command[1]+(' (private diagnostics: '+str(details)+')' if details else ''))
     return result.stdout
 
 
@@ -145,8 +158,68 @@ def save(path,data):
     os.replace(temporary,path)
 
 
+def security_option(value):
+    # Docker/Compose accept both name=value and name:value. Only the first
+    # delimiter separates the option name; delimiters inside a value are data.
+    offsets=[value.find(mark) for mark in (':','=') if mark in value]
+    if offsets:
+        split=min(offsets);name,payload=value[:split],value[split+1:]
+    else:
+        name,payload=value,None
+    if name=='no-new-privileges':
+        if payload is None or payload.lower() in ('1','t','true'):payload='true'
+        elif payload.lower() in ('0','f','false'):payload='false'
+    return name+':'+payload if payload is not None else name
+
+
+def normalize_compose(model):
+    """Normalize equivalent, set-valued security directives without weakening them.
+
+    Compose can merge :true and =true spellings but rejects those equivalent
+    options when its rendered JSON is reused. Canonicalize before deduplication.
+    Command, entrypoint and other ordered arrays must never be deduplicated.
+    """
+    result=copy.deepcopy(model)
+    for service in result.get('services',{}).values():
+        for key in ('security_opt','cap_add','cap_drop'):
+            values=service.get(key)
+            if isinstance(values,list):
+                if key=='security_opt':
+                    values=[security_option(value) for value in values]
+                    nnp={value for value in values if value.startswith('no-new-privileges:')}
+                    if len(nnp)>1:raise RuntimeError('Conflicting no-new-privileges policy; refusing to change security settings')
+                    # Preserve the last occurrence so a later option is never
+                    # displaced by an equivalent earlier spelling.
+                    service[key]=list(reversed(dict.fromkeys(reversed(values))))
+                else:service[key]=list(dict.fromkeys(values))
+    return result
+
+
+def save_compose(path,model):
+    """Serialize a complete Compose model with explicit list replacement.
+
+    Re-merging a rendered model as an ordinary JSON override appends security
+    sequences again. !override is supported by the target Compose 2.40.3 and
+    also preserves the exact order of commands, healthchecks and volume lists.
+    JSON-quoted scalars/flow sequences are valid YAML and avoid a YAML dependency.
+    """
+    def mapping(value,indent=0):
+        lines=[]
+        for key,item in value.items():
+            head=' '*indent+json.dumps(key)+':'
+            if isinstance(item,dict) and item:
+                lines.append(head);lines.extend(mapping(item,indent+2))
+            elif isinstance(item,list):
+                lines.append(head+' !override '+json.dumps(item))
+            else:
+                lines.append(head+' '+json.dumps(item))
+        return lines
+    descriptor=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
+    with os.fdopen(descriptor,'w') as stream:stream.write('\n'.join(mapping(model))+'\n')
+
+
 def compose_candidate(effective,label_mounts,config_target):
-    result=copy.deepcopy(effective)
+    result=normalize_compose(effective)
     app=result['services']['app']
     entries={item['target']:item for item in app.get('volumes',[])}
     for target,source in label_mounts.items():
@@ -364,7 +437,7 @@ def activate(label_origin):
     hub_tool(hub_id,{'operation':'verify','id':plan['hub']['id'],'username':plan['hub']['username']})
     account={'id':plan['hub']['id'],'username':plan['hub']['username'],'owner_id':plan['label_owner']['id']}
     engine=Engine()
-    effective=json.loads(run(['docker','compose','config','--format','json'],cwd=ROOT))
+    effective=normalize_compose(json.loads(run(['docker','compose','config','--format','json'],cwd=ROOT)))
     if not isinstance(effective['services']['app'].get('volumes',[]),list):raise RuntimeError('Unexpected Compose volume configuration')
     recovery=Path(tempfile.mkdtemp(prefix='hub-sso-switch-',dir=ROOT/'source-backups'))
     shutil.copy2(__file__,recovery/'activate.py')
@@ -406,8 +479,8 @@ def activate(label_origin):
     for path in label_mounts.values():
         if path!=config:os.chmod(path,0o644)
     candidate=compose_candidate(effective,label_mounts,'/run/scm-hub-sso.json')
-    candidate_file=recovery/'compose.override.candidate.json';save(candidate_file,candidate)
-    combined=json.loads(run(['docker','compose','-f',str(ROOT/'compose.yaml'),'-f',str(candidate_file),'config','--format','json'],cwd=ROOT))
+    candidate_file=recovery/'compose.override.candidate.yaml';save_compose(candidate_file,candidate)
+    combined=normalize_compose(json.loads(run(['docker','compose','-f',str(ROOT/'compose.yaml'),'-f',str(candidate_file),'config','--format','json'],cwd=ROOT)))
     for name in effective['services']:
         if name!='app' and combined['services'][name]!=effective['services'][name]:raise RuntimeError('Compose validation would change an unrelated service')
     compiled_mounts={entry['target']:entry for entry in combined['services']['app'].get('volumes',[])}

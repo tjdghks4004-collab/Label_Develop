@@ -3,6 +3,7 @@ import importlib.util
 import json
 from pathlib import Path
 import tempfile
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -39,6 +40,17 @@ class ConfigurationTests(unittest.TestCase):
     def test_invalid_network_modes_abort_before_replacement(self):
         info={'Id':'a'*64,'Image':'i','Config':{},'HostConfig':{'NetworkMode':'container:other'},'Mounts':[],'NetworkSettings':{'Networks':{}}}
         with self.assertRaises(RuntimeError):a.spec_for(info)
+
+    def test_command_diagnostics_are_private_and_not_embedded_in_the_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);(root/'deploy').mkdir()
+            with patch.object(a,'ROOT',root):
+                with self.assertRaises(RuntimeError) as captured:
+                    a.run([sys.executable,'-c',"import sys;sys.stderr.write('synthetic-private-detail');sys.exit(1)"])
+            self.assertNotIn('synthetic-private-detail',str(captured.exception))
+            log=root/'deploy/hub-sso-diagnostics.log'
+            self.assertIn('synthetic-private-detail',log.read_text())
+            self.assertEqual(log.stat().st_mode&0o777,0o600)
 
 
 if __name__=='__main__':unittest.main()
