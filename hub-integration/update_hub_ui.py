@@ -20,6 +20,10 @@ CSS = "/* HUB card login and whole-card navigation v1 */\nbody:has(#modules) { b
 SIDEBAR_JS = "// HUB sidebar toggle v1\nfunction initializeSidebarToggle() {\n  if (document.querySelector('#login-form')) return;\n  const sidebar = document.querySelector('.sidebar');\n  const header = document.querySelector('.header');\n  if (!sidebar || !header || document.querySelector('#sidebar-toggle')) return;\n  const preference = 'scm-hub-sidebar-hidden';\n  sidebar.id ||= 'hub-sidebar';\n  const group = document.createElement('div');\n  group.className = 'header-navigation';\n  const button = document.createElement('button');\n  button.id = 'sidebar-toggle';\n  button.className = 'sidebar-toggle';\n  button.type = 'button';\n  button.textContent = '☰';\n  button.setAttribute('aria-controls', sidebar.id);\n  const breadcrumb = header.querySelector('.breadcrumb');\n  header.prepend(group);\n  group.append(button);\n  if (breadcrumb) group.append(breadcrumb);\n  function apply(hidden) {\n    sidebar.hidden = hidden;\n    document.body.classList.toggle('sidebar-hidden', hidden);\n    button.setAttribute('aria-expanded', String(!hidden));\n    const label = hidden ? '사이드 메뉴 펼치기' : '사이드 메뉴 숨기기';\n    button.setAttribute('aria-label', label);\n    button.title = label;\n  }\n  let initial = false;\n  try { initial = localStorage.getItem(preference) === '1'; } catch {}\n  apply(initial);\n  button.addEventListener('click', () => {\n    const hidden = !sidebar.hidden;\n    apply(hidden);\n    try { localStorage.setItem(preference, hidden ? '1' : '0'); } catch {}\n  });\n  window.addEventListener('storage', event => {\n    if (event.key === preference || event.key === null) apply(event.newValue === '1');\n  });\n}\ninitializeSidebarToggle();\n"
 SIDEBAR_CSS = '/* HUB sidebar toggle v1 */\n.header-navigation { display:flex; align-items:center; gap:14px; min-width:0; }\n.sidebar-toggle { display:inline-flex; align-items:center; justify-content:center; flex:0 0 36px; width:36px; height:36px; padding:0; border:1px solid #d7e0eb; border-radius:8px; background:#fff; color:#53636f; font:inherit; font-size:20px; cursor:pointer; }\n.sidebar-toggle:hover { background:#fff8df; border-color:#e4ce8a; }\n.sidebar-toggle:focus-visible { outline:2px solid var(--focus); outline-offset:3px; }\nbody.sidebar-hidden .workspace { margin-left:0; }\n@media(max-width:760px) { .header-navigation { gap:10px; } .sidebar-toggle { width:40px; height:40px; flex-basis:40px; } }\n'
 
+LAUNCHER_INDEX = '<!doctype html>\n<html lang="ko">\n<head>\n  <meta charset="utf-8">\n  <meta name="viewport" content="width=device-width,initial-scale=1">\n  <title>SCM WORK</title>\n  <link rel="stylesheet" href="/style.css">\n  <link rel="stylesheet" href="/account.css">\n  <script type="module" src="/app.mjs"></script>\n</head>\n<body class="hub-launcher">\n  <a class="skip" href="#main">본문 바로가기</a>\n  <div class="workspace">\n    <header class="header"><a class="brand" href="/" aria-label="SCM WORK 홈"><span class="brand-mark" aria-hidden="true"></span><span>SCM WORK</span></a><div id="account"></div></header>\n    <main id="main" aria-label="업무 바로가기">\n      <p id="permission-notice" hidden>업무 권한 부여를 기다리고 있습니다.</p>\n      <div id="modules" class="module-grid"></div>\n    </main>\n  </div>\n</body>\n</html>\n'
+LAUNCHER_RENDER = "function render() {\n  const grid = document.querySelector('#modules');\n  grid.replaceChildren();\n  for (const module of modules) {\n    const accessible = !!module.url && !!account && allowed(account, module.id);\n    const card = accessible ? systemLink(module, 'module-card module-link', '') : element('article', module.url ? 'module-card module-locked' : 'module-card module-planned');\n    card.replaceChildren();\n    card.dataset.module = module.id;\n    if (!accessible) card.setAttribute('aria-disabled', 'true');\n    const top = element('div', 'module-top');\n    const mark = element('span', 'module-icon');\n    if (iconPaths[module.id]) mark.append(icon(module.id));\n    else { mark.textContent = module.icon; mark.setAttribute('aria-hidden', 'true'); }\n    top.append(mark, element('h3', '', module.name));\n    const footer = element('div', 'card-footer');\n    footer.append(element('span', '', !module.url ? '개발 예정' : accessible ? '바로가기' : '권한 없음'));\n    if (accessible) { const arrow = element('span', 'card-arrow', '↗'); arrow.setAttribute('aria-hidden', 'true'); footer.append(arrow); }\n    card.append(top, element('p', 'module-description', module.description), footer);\n    grid.append(card);\n  }\n}\nrender();\n"
+LAUNCHER_CSS = '/* HUB centered launcher v1 */\nbody.hub-launcher:has(#modules) .workspace { margin-left:0; padding:0 28px; }\nbody.hub-launcher:has(#modules) .header { height:68px; max-width:1440px; margin:0 auto; border-bottom:0; }\nbody.hub-launcher:has(#modules) .brand { font-size:18px; padding:0; }\nbody.hub-launcher:has(#modules) #main { width:100%; max-width:1080px; min-height:calc(100svh - 68px); margin:0 auto; padding:28px 0; display:flex; flex-direction:column; justify-content:center; gap:20px; }\nbody.hub-launcher:has(#modules) .module-grid { flex:none; grid-template-columns:repeat(3,minmax(0,1fr)); grid-auto-rows:minmax(158px,auto); gap:16px; }\nbody.hub-launcher:has(#modules) .module-card:last-child:nth-child(3n+1) { grid-column:2; }\nbody.hub-launcher:has(#modules) .module-card { min-height:158px; padding:20px; border-radius:14px; }\nbody.hub-launcher:has(#modules) .module-top { flex-direction:row; align-items:center; gap:12px; }\nbody.hub-launcher:has(#modules) .module-icon { width:36px; height:36px; flex-basis:36px; font-size:20px; }\nbody.hub-launcher:has(#modules) .module-card h3 { font-size:16px; }\nbody.hub-launcher:has(#modules) .module-description { margin:12px 0 18px; font-size:12px; }\nbody.hub-launcher:has(#modules) .card-footer { font-size:11px; }\nbody.hub-launcher:has(#modules) .module-planned { background:#edf0f3; border:1px dashed #d4dbe3; color:#85909d; cursor:not-allowed; box-shadow:none; }\nbody.hub-launcher:has(#modules) .module-planned .module-icon { background:#e5e9ee; border-color:#d9dfe7; color:#929ba6; }\nbody.hub-launcher:has(#modules) .module-planned .module-description,body.hub-launcher:has(#modules) .module-planned .card-footer { color:#8994a1; }\nbody.hub-launcher:has(#modules) .module-planned:hover { border-color:#d4dbe3; box-shadow:none; }\nbody.hub-launcher:has(#modules) #permission-notice { margin:0; }\n@media(max-width:760px) {\n body.hub-launcher:has(#modules) .workspace { padding-inline:14px; }\n body.hub-launcher:has(#modules) .header { height:auto; min-height:64px; gap:12px; padding-block:12px; }\n body.hub-launcher:has(#modules) #main { min-height:calc(100svh - 64px); padding:18px 0; }\n body.hub-launcher:has(#modules) .module-grid { gap:10px; }\n body.hub-launcher:has(#modules) .module-card { padding:12px; }\n body.hub-launcher:has(#modules) .module-top { flex-direction:column; align-items:flex-start; gap:10px; }\n body.hub-launcher:has(#modules) .module-card h3 { font-size:13px; overflow-wrap:anywhere; }\n body.hub-launcher:has(#modules) .module-description { font-size:11px; }\n}\n'
+
 
 def render_updates(public):
     originals = {name: (public/name).read_bytes() for name in ('app.mjs','login.html','style.css')}
@@ -54,6 +58,25 @@ def render_sidebar_updates(public):
     return originals,updated
 
 
+
+def render_launcher_updates(public):
+    originals={name:(public/name).read_bytes() for name in ('app.mjs','index.html','style.css')}
+    expected={'app.mjs':'c85a8580bd4713267448258e09003042e8ce3bc87d4ab27b234c17e1365e4f2b',
+              'index.html':'2e0aa023dccd283b5609e3abd783b693cb0a6ebdc8269f1bcf382293c09828b9'}
+    for name,digest in expected.items():
+        if hashlib.sha256(originals[name]).hexdigest()!=digest:
+            raise RuntimeError('Unexpected home UI version: '+name+'; no files were changed')
+    app=originals['app.mjs'].decode()
+    start=app.index('for (const module of modules.filter')
+    end=app.index('\nasync function refreshAccount',start)
+    app=app[:start]+LAUNCHER_RENDER+app[end:]
+    app=app.replace("render(document.querySelector('#search').value)",'render()')
+    style=originals['style.css'].decode()
+    if '/* HUB centered launcher v1 */' in style:raise RuntimeError('Centered launcher already exists')
+    return originals,{'style.css':(style+'\n'+LAUNCHER_CSS).encode(),
+                      'index.html':LAUNCHER_INDEX.encode(),'app.mjs':app.encode()}
+
+
 def install(public, contents, metadata):
     for name, data in contents.items():
         target = public/name
@@ -77,7 +100,9 @@ def main():
     parser.add_argument('--expected-host',required=True)
     parser.add_argument('--backup-root',type=Path,required=True)
     parser.add_argument('--origin',required=True)
-    parser.add_argument('--sidebar-toggle',action='store_true')
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument('--sidebar-toggle',action='store_true')
+    mode.add_argument('--launcher-home',action='store_true')
     args=parser.parse_args()
     if os.geteuid()!=0 or socket.gethostname()!=args.expected_host:
         raise SystemExit('STOP: Run as root on the expected HUB host.')
@@ -87,7 +112,8 @@ def main():
     mounts=[m for m in info['Mounts'] if m['Destination']=='/hub-sso']
     if len(mounts)!=1:raise RuntimeError('Unexpected HUB source mount')
     public=Path(mounts[0]['Source'])/'public'
-    originals,updated=(render_sidebar_updates(public) if args.sidebar_toggle else render_updates(public))
+    render=render_launcher_updates if args.launcher_home else render_sidebar_updates if args.sidebar_toggle else render_updates
+    originals,updated=render(public)
     metadata={name:(public/name).stat() for name in originals}
     recovery=Path(tempfile.mkdtemp(prefix='hub-ui-cards-',dir=args.backup_root))
     os.chmod(recovery,0o700)
@@ -100,7 +126,12 @@ def main():
     finally:check.unlink(missing_ok=True)
     try:
         install(public,updated,metadata)
-        probes = (('/account-ui.mjs',b'initializeSidebarToggle'),('/style.css',b'HUB sidebar toggle v1')) if args.sidebar_toggle else (('/login',b'login-shell'),('/app.mjs',b'module-link'),('/style.css',b'whole-card navigation v1'))
+        if args.launcher_home:
+            probes=(('/app.mjs',b'card.dataset.module'),('/style.css',b'HUB centered launcher v1'))
+        elif args.sidebar_toggle:
+            probes=(('/account-ui.mjs',b'initializeSidebarToggle'),('/style.css',b'HUB sidebar toggle v1'))
+        else:
+            probes=(('/login',b'login-shell'),('/app.mjs',b'module-link'),('/style.css',b'whole-card navigation v1'))
         for route,marker in probes:
             with urlopen(args.origin+route,timeout=15) as response:
                 if response.status!=200 or marker not in response.read():
@@ -109,7 +140,9 @@ def main():
         install(public,originals,metadata)
         print('ROLLBACK COMPLETE: previous UI restored.')
         raise
-    print('PASS: sidebar hide/show control deployed.' if args.sidebar_toggle else 'PASS: full-screen card login and whole-card navigation deployed.')
+    if args.launcher_home: print('PASS: centered three-column HUB home deployed; all module entries preserved.')
+    elif args.sidebar_toggle: print('PASS: sidebar hide/show control deployed.')
+    else: print('PASS: full-screen card login and whole-card navigation deployed.')
     print('BACKUP:',recovery)
     print('No container restart or account/SSO configuration change was required.')
 
