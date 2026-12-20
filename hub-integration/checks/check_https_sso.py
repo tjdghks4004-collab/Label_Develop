@@ -1,4 +1,4 @@
-import contextlib,hashlib,http.client,http.cookies,importlib.util,json,os,secrets,sqlite3,ssl,subprocess,tempfile,threading,time,uuid
+import contextlib,hashlib,http.client,http.cookies,importlib.util,json,os,secrets,sqlite3,ssl,subprocess,tempfile,threading,time,uuid,socket
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 from fastapi import FastAPI,Request
@@ -11,6 +11,7 @@ if not (hub_source/'server.mjs').is_file():raise RuntimeError('HUB_SOURCE_ROOT m
 def module(name,path):
  spec=importlib.util.spec_from_file_location(name,path);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);return m
 activation=module('activation',base/'activate.py');sso=module('sso',base/'hub_sso.py')
+access=module('work_access',base/'activate_work_access.py');native_admin=module('native_admin',base/'hub_admin.py')
 container='sso-https-test-'+uuid.uuid4().hex[:10]
 def docker(args):return subprocess.check_output(['docker',*args],text=True).strip()
 with tempfile.TemporaryDirectory(prefix='sso-https-') as directory:
@@ -53,8 +54,9 @@ with tempfile.TemporaryDirectory(prefix='sso-https-') as directory:
   except Exception:c.rollback();raise
   finally:c.close()
  with db() as c:
-  c.executescript('CREATE TABLE users(id TEXT PRIMARY KEY,active INTEGER);CREATE TABLE sessions(token TEXT PRIMARY KEY,user_id TEXT REFERENCES users(id),csrf TEXT,expires REAL);')
-  c.execute('INSERT INTO users VALUES(?,1)',(owner_id,))
+  c.executescript('CREATE TABLE users(id TEXT PRIMARY KEY,email TEXT,name TEXT,company_id TEXT,role TEXT,active INTEGER);CREATE TABLE sessions(token TEXT PRIMARY KEY,user_id TEXT REFERENCES users(id),csrf TEXT,expires REAL);CREATE TABLE companies(id TEXT PRIMARY KEY,name TEXT,kind TEXT);CREATE TABLE business_managers(user_id TEXT PRIMARY KEY,company_id TEXT,granted_by TEXT,granted_at TEXT);CREATE TABLE menu_grants(user_id TEXT,menu TEXT,level TEXT);')
+  c.execute('INSERT INTO companies VALUES(?,?,?)',('test-company','Synthetic company','brand'))
+  c.execute('INSERT INTO users VALUES(?,?,?,?,?,1)',(owner_id,'synthetic-owner','Synthetic owner','test-company','admin'))
  @app.get('/')
  def index():return HTMLResponse('label')
  @app.get('/packing')
@@ -68,18 +70,23 @@ with tempfile.TemporaryDirectory(prefix='sso-https-') as directory:
  def logout(request:Request):
   with db(True) as c:c.execute('DELETE FROM sessions WHERE token=?',(sso.digest(request.cookies.get('label_session','')),))
   response=JSONResponse({'ok':True});response.delete_cookie('label_session',path='/');return response
- sso.install(app,{'db':db,'SECURE':True,'TTL':28800,'password_change_required':lambda c,u:True},{'origin':hub_origin,'clients':clients})
+ service={'db':db,'SECURE':True,'TTL':28800,'password_change_required':lambda c,u:True,'is_owner':lambda c,u:u['id']==owner_id,'MENU_NAMES':{'labels':'Labels','packing':'Packing'}}
+ adapter=sso.install(app,service,{'origin':hub_origin,'clients':clients})
+ native_admin.install(app,adapter)
  forwarding['label_client']=TestClient(app,base_url=label_origin)
- (root/'start.mjs').write_text("import {openStore} from '/hub-sso/store.mjs';import {createApp} from '/hub-sso/server.mjs';const s=openStore(process.env.HUB_DB_PATH);const u=s.addUser('test-owner','unused');s.ensureMaster('test-owner');s.db.close();createApp({dbPath:process.env.HUB_DB_PATH,secureCookies:true,publicOrigin:process.env.PUBLIC_ORIGIN}).listen(3000,'0.0.0.0');")
+ (root/'start.mjs').write_text("import {openStore} from '/hub-sso/store.mjs';import {createApp} from '/hub-sso/server.mjs';const s=openStore(process.env.HUB_DB_PATH);const u=s.addUser('test-owner','unused');s.ensureMaster('test-owner');s.db.close();createApp({dbPath:process.env.HUB_DB_PATH,secureCookies:true,publicOrigin:process.env.PUBLIC_ORIGIN}).listen(Number(process.env.PORT),'0.0.0.0');")
  try:
   provider={name:{'secret':key,'callback':label_origin+'/auth/hub/callback'} for name,key in clients.items()}
-  docker(['run','-d','--name',container,'-p','127.0.0.1::3000','--tmpfs','/appdata:rw','--mount','type=bind,src='+str(hub_source)+',dst=/hub-sso,readonly','--mount','type=bind,src='+str(root/'start.mjs')+',dst=/start.mjs,readonly','-e','HUB_DB_PATH=/appdata/hub.sqlite','-e','PORT=3000','-e','PUBLIC_ORIGIN='+hub_origin,'-e','HUB_SSO_CLIENTS='+json.dumps(provider),'node:24-alpine','node','/start.mjs'])
+  with socket.socket() as listener:listener.bind(('127.0.0.1',0));hub_port=listener.getsockname()[1]
+  docker(['run','-d','--name',container,'--network','host','--tmpfs','/appdata:rw','--mount','type=bind,src='+str(hub_source)+',dst=/hub-sso,readonly','--mount','type=bind,src='+str(root/'start.mjs')+',dst=/start.mjs,readonly','-e','HUB_DB_PATH=/appdata/hub.sqlite','-e','PORT='+str(hub_port),'-e','NODE_EXTRA_CA_CERTS=/fixture-cert.pem','--mount','type=bind,src='+str(certificate)+',dst=/fixture-cert.pem,readonly','-e','PUBLIC_ORIGIN='+hub_origin,'-e','HUB_SSO_CLIENTS='+json.dumps(provider),'node:24-alpine','node','/start.mjs'])
   activation.wait_health(container,'hub')
-  info=json.loads(docker(['inspect',container]))[0];forwarding['hub_port']=int(info['NetworkSettings']['Ports']['3000/tcp'][0]['HostPort'])
+  forwarding['hub_port']=hub_port
   account=json.loads(docker(['exec',container,'node','--input-type=module','-e',"import {openStore} from '/hub-sso/store.mjs';const s=openStore(process.env.HUB_DB_PATH);const u=s.user('test-owner');console.log(JSON.stringify({id:u.id,username:u.username}));s.db.close();"]))
   account['owner_id']=owner_id
   with db(True) as c:c.execute('INSERT INTO hub_accounts VALUES(?,?)',(account['id'],owner_id))
-  try:activation.check_sso(container,hub_origin,label_origin,account)
+  try:
+   activation.check_sso(container,hub_origin,label_origin,account)
+   access.check_admin(activation,container,hub_origin,label_origin,account)
   finally:
    if old_cert is None:os.environ.pop('SSL_CERT_FILE',None)
    else:os.environ['SSL_CERT_FILE']=old_cert

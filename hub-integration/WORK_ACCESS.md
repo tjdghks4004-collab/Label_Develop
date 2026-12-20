@@ -34,3 +34,27 @@ sessions are revoked on change. An optimistic version prevents stale writes;
 a local transaction records actor, target, reason and before/after snapshots.
 The HUB also records a readable service-access event after a successful response.
 A lost response requires reloading to check the committed result before retrying.
+
+## Activation and recovery
+
+`activate_work_access.py` accepts a verified `--stage`, a previously verified
+SSO activation `--helper`, and an `--expected-host`. It verifies that both running
+containers and all staged/runtime source still match the checked candidate. It
+creates online SQLite backups with integrity checks and keeps private snapshots
+of the current container configuration and release pointers. Application Compose
+changes are limited to the entry-point and new bridge mounts; the proxy,
+authentication configuration and existing business hotfix mounts are preserved.
+
+The two application containers are replaced using their existing immutable images,
+users, security options, network aliases and volumes. HTTPS verification checks
+existing SSO and common logout plus the new master-proof catalog exchange,
+CSRF/service authentication and owner mapping. Activation changes no account
+grants or business records. An exception restores the original containers,
+Compose configuration and release pointers without replacing either live database.
+
+The printed recovery directory contains a standalone copy of the activation
+script and its helper. To restore a completed activation, run the saved script
+with `--expected-host <host> --rollback <recovery-directory>`. Old source folders
+remain intact, and removed stopped containers can be recreated from their saved
+configuration. The additive feature tables may remain after a rollback; live
+business databases are never overwritten by the automatic recovery procedure.
