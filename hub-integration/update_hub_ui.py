@@ -27,6 +27,8 @@ LAUNCHER_CSS = '/* HUB centered launcher v1 */\nbody.hub-launcher:has(#modules) 
 PLANNED_FOOTER = '    <footer class="launcher-planned" aria-label="개발 예정 업무"><span>개발 예정</span><p id="planned-text"></p></footer>'
 PLANNED_FOOTER_CSS = '/* HUB planned items footer v1 */\nbody.hub-launcher:has(#modules) .workspace { min-height:100svh; display:flex; flex-direction:column; }\nbody.hub-launcher:has(#modules) .header { width:100%; flex-shrink:0; }\nbody.hub-launcher:has(#modules) #main { flex:1; min-height:0; }\nbody.hub-launcher:has(#modules) .launcher-planned { flex-shrink:0; display:flex; align-items:baseline; gap:12px; padding:20px 0; color:#8994a1; font-size:12px; line-height:1.8; }\nbody.hub-launcher:has(#modules) .launcher-planned > span { flex-shrink:0; color:#778493; font-weight:600; }\nbody.hub-launcher:has(#modules) #planned-text { margin:0; overflow-wrap:anywhere; }\n@media(max-width:760px) { body.hub-launcher:has(#modules) .launcher-planned { gap:8px; font-size:11px; padding:16px 0; } }\n'
 
+TOP_CARDS_CSS = '/* HUB top-aligned cards v1 */\nbody.hub-launcher:has(#modules) #main { justify-content:flex-start; padding-top:32px; padding-bottom:40px; }\n@media(max-width:760px) { body.hub-launcher:has(#modules) #main { padding-top:24px; padding-bottom:32px; } }\n'
+
 
 def render_updates(public):
     originals = {name: (public/name).read_bytes() for name in ('app.mjs','login.html','style.css')}
@@ -102,6 +104,25 @@ def render_planned_footer_updates(public):
                       'index.html':index.encode(),'app.mjs':app.encode()}
 
 
+
+def render_top_cards_updates(public):
+    app=(public/'app.mjs').read_bytes()
+    if hashlib.sha256(app).hexdigest()=='f8d5ea17927618e1b91d578a5c35b7f512898badee63855243872c9afef2141b':
+        originals,updated=render_planned_footer_updates(public)
+    else:
+        originals={name:(public/name).read_bytes() for name in ('app.mjs','index.html','style.css')}
+        expected={'app.mjs':'c7ffcbb177049a18ffbac6994503a074a048ff21c6d0f969cef936634d29fae1',
+                  'index.html':'d4730c6f479ae73dc9397db705acc1f7708f89e99f66bb5667de4169c9a9d0d3'}
+        for name,digest in expected.items():
+            if hashlib.sha256(originals[name]).hexdigest()!=digest:
+                raise RuntimeError('Unexpected launcher UI version: '+name+'; no files were changed')
+        updated=dict(originals)
+    if b'/* HUB top-aligned cards v1 */' in updated['style.css']:
+        raise RuntimeError('Top-aligned cards already applied')
+    updated['style.css']+=b'\n'+TOP_CARDS_CSS.encode()
+    return originals,updated
+
+
 def install(public, contents, metadata):
     for name, data in contents.items():
         target = public/name
@@ -129,6 +150,7 @@ def main():
     mode.add_argument('--sidebar-toggle',action='store_true')
     mode.add_argument('--launcher-home',action='store_true')
     mode.add_argument('--planned-footer',action='store_true')
+    mode.add_argument('--top-cards',action='store_true')
     args=parser.parse_args()
     if os.geteuid()!=0 or socket.gethostname()!=args.expected_host:
         raise SystemExit('STOP: Run as root on the expected HUB host.')
@@ -138,7 +160,7 @@ def main():
     mounts=[m for m in info['Mounts'] if m['Destination']=='/hub-sso']
     if len(mounts)!=1:raise RuntimeError('Unexpected HUB source mount')
     public=Path(mounts[0]['Source'])/'public'
-    render=render_planned_footer_updates if args.planned_footer else render_launcher_updates if args.launcher_home else render_sidebar_updates if args.sidebar_toggle else render_updates
+    render=render_top_cards_updates if args.top_cards else render_planned_footer_updates if args.planned_footer else render_launcher_updates if args.launcher_home else render_sidebar_updates if args.sidebar_toggle else render_updates
     originals,updated=render(public)
     metadata={name:(public/name).stat() for name in originals}
     recovery=Path(tempfile.mkdtemp(prefix='hub-ui-cards-',dir=args.backup_root))
@@ -152,7 +174,9 @@ def main():
     finally:check.unlink(missing_ok=True)
     try:
         install(public,updated,metadata)
-        if args.planned_footer:
+        if args.top_cards:
+            probes=(('/app.mjs',b'planned.textContent'),('/style.css',b'HUB top-aligned cards v1'))
+        elif args.planned_footer:
             probes=(('/app.mjs',b'planned.textContent'),('/style.css',b'HUB planned items footer v1'))
         elif args.launcher_home:
             probes=(('/app.mjs',b'card.dataset.module'),('/style.css',b'HUB centered launcher v1'))
@@ -168,7 +192,8 @@ def main():
         install(public,originals,metadata)
         print('ROLLBACK COMPLETE: previous UI restored.')
         raise
-    if args.planned_footer: print('PASS: planned modules moved to bottom-left text; active cards preserved.')
+    if args.top_cards: print('PASS: top-aligned cards with spacing and planned-text footer deployed.')
+    elif args.planned_footer: print('PASS: planned modules moved to bottom-left text; active cards preserved.')
     elif args.launcher_home: print('PASS: centered three-column HUB home deployed; all module entries preserved.')
     elif args.sidebar_toggle: print('PASS: sidebar hide/show control deployed.')
     else: print('PASS: full-screen card login and whole-card navigation deployed.')
