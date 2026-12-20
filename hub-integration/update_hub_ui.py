@@ -33,6 +33,8 @@ TOP_CARDS_CSS = '/* HUB top-aligned cards v1 */\nbody.hub-launcher:has(#modules)
 ADMIN_AUDIT_UI = "const accountRoleNames = {member:'일반',master:'마스터'};\nconst logisticsRoleNames = {viewer:'조회 전용',editor:'입력 담당',admin:'관리자'};\nconst permissionNames = {label:'라벨 관리',packing:'패킹리스트',logistics:'물류비 관리',checklist:'체크리스트'};\nfunction auditChanges(record) {\n  const before = record.before || {};\n  const after = record.after || {};\n  const changes = [];\n  const value = (item, names) => item == null ? '기록 없음' : names[item] || String(item);\n  const enabled = item => item == null ? '기록 없음' : item === true || item === 1 ? '사용 중' : '사용 중지';\n  const permissions = items => Array.isArray(items) ? [...new Set(items)].sort().map(item => permissionNames[item] || item).join(', ') || '없음' : '기록 없음';\n  function compare(label, oldValue, newValue) { if (oldValue !== newValue) changes.push([label,oldValue,newValue]); }\n  if (!record.before) changes.push(['계정 등록','없음',after.username || '새 계정']);\n  compare('계정 권한',value(before.role,accountRoleNames),value(after.role,accountRoleNames));\n  compare('사용 상태',enabled(before.active),enabled(after.active));\n  compare('업무 접근',permissions(before.permissions),permissions(after.permissions));\n  compare('물류비 권한',value(before.logisticsRole,logisticsRoleNames),value(after.logisticsRole,logisticsRoleNames));\n  if (after.event === 'host-password-reset') {\n    changes.push(['비밀번호','기존 비밀번호','재설정 완료']);\n    if (after.sessionsRevoked) changes.push(['로그인 상태','기존 로그인','전체 로그인 해제']);\n  }\n  return changes;\n}\nasync function loadAudit() {\n  const data = await request('audit');\n  const names = new Map(userNames);\n  for (const record of data.records) for (const account of [record.before,record.after]) {\n    if (account?.id && account.username && !names.has(account.id)) names.set(account.id,account.username);\n  }\n  $('#audit-panel').hidden = false;\n  const root = $('#audit-rows');\n  root.replaceChildren();\n  if (!data.records.length) {\n    const row = el('tr'), cell = el('td','권한 변경 이력이 없습니다.');\n    cell.colSpan = 4; cell.className = 'audit-empty'; row.append(cell); root.append(row); return;\n  }\n  for (const record of data.records) {\n    const row = el('tr');\n    const dateCell = el('td');\n    const date = new Date(record.at);\n    if (Number.isFinite(date.getTime())) {\n      const time = el('time'); time.dateTime = date.toISOString();\n      const day = el('span',date.toLocaleDateString('ko-KR',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}));\n      const clock = el('span',date.toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'}));\n      clock.className = 'audit-clock'; time.append(day,clock); dateCell.append(time);\n    } else dateCell.textContent = '일시 확인 불가';\n    const actor = record.actorId === 'host-admin' || record.after?.event === 'host-password-reset' ? '서버 관리자' : names.get(record.actorId) || '확인 불가';\n    const target = record.after?.username || record.before?.username || names.get(record.targetId) || '확인 불가';\n    const details = el('td');\n    const changes = auditChanges(record);\n    if (!changes.length) details.append(el('span','계정 설정 저장 (변경 없음)'));\n    else {\n      const list = el('ul'); list.className = 'audit-changes';\n      for (const [field,before,after] of changes) {\n        const item = el('li'), label = el('span',field), oldValue = el('span',before), arrow = el('span','→'), newValue = el('strong',after);\n        label.className = 'audit-field'; oldValue.className = 'audit-before'; arrow.className = 'audit-arrow'; arrow.setAttribute('aria-hidden','true');\n        item.append(label,oldValue,arrow,newValue); list.append(item);\n      }\n      details.append(list);\n    }\n    row.append(dateCell,el('td',actor),el('td',target),details); root.append(row);\n  }\n}\n"
 ADMIN_CSS = '/* HUB clean admin and readable audit v1 */\nbody.hub-admin .workspace { margin-left:0; padding-inline:28px; }\nbody.hub-admin .header { max-width:1440px; height:68px; margin:0 auto; }\nbody.hub-admin #main { max-width:1440px; padding-top:32px; }\nbody.hub-admin .breadcrumb a { color:#596a7b; }\nbody.hub-admin .breadcrumb a:hover { color:#9b751f; text-decoration:underline; }\nbody.hub-admin #audit-panel { margin-top:32px; }\n.audit-toolbar { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:14px; }\n.audit-toolbar h2 { margin:0; font-size:17px; }\n.audit-toolbar p { margin:5px 0 0; color:#81909f; font-size:12px; }\n.audit-toolbar button { min-height:36px; padding:7px 13px; border:1px solid #d7e0eb; border-radius:7px; background:white; color:#526273; font:inherit; font-size:12px; cursor:pointer; }\n.admin-table.audit-table { width:100%; min-width:680px; table-layout:fixed; }\n.audit-table th:nth-child(1) { width:135px; }\n.audit-table th:nth-child(2),.audit-table th:nth-child(3) { width:115px; }\n.audit-table td { vertical-align:top; line-height:1.7; overflow-wrap:anywhere; }\n.audit-table time { display:flex; flex-direction:column; font-size:12px; }\n.audit-clock { color:#81909f; }\n.audit-changes { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:9px; }\n.audit-changes li { display:flex; align-items:baseline; flex-wrap:wrap; gap:6px 10px; }\n.audit-field { display:inline-block; min-width:82px; color:#596c7f; font-size:12px; font-weight:600; }\n.audit-before { color:#86929e; }\n.audit-arrow { color:#a4adb6; }\n.audit-changes strong { color:#304c42; font-weight:600; }\n.audit-table .audit-empty { padding:30px; text-align:center; color:#81909f; }\n@media(max-width:760px) {\n body.hub-admin .workspace { padding-inline:16px; }\n body.hub-admin .header { height:auto; min-height:64px; }\n body.hub-admin #main { padding-top:24px; }\n}\n'
 
+LOGOUT_TAIL = "let loggingOut = false;\nlet redirecting = false;\nfunction showLogin() {\n  if (redirecting) return;\n  redirecting = true;\n  account = null;\n  document.querySelector('#modules').replaceChildren();\n  location.replace('/login');\n}\nasync function refreshAccount() {\n  if (loggingOut || redirecting) return;\n  try {\n    const fresh = await currentSession();\n    if (loggingOut || redirecting) return;\n    account = fresh;\n    if (!account) { showLogin(); return; }\n    renderAccount(account);\n    const button = document.querySelector('#logout');\n    if (button) button.onclick = async () => {\n      if (loggingOut) return;\n      loggingOut = true;\n      button.disabled = true;\n      try { await logout(account); showLogin(); }\n      catch (error) { loggingOut = false; button.disabled = false; alert(error.message); }\n    };\n    document.querySelector('#permission-notice').hidden = account.user.role === 'master' || account.user.permissions.length > 0;\n    render();\n  } catch { renderAccount(null); }\n}\nlistenLogout(showLogin);\nwindow.addEventListener('focus', refreshAccount);\nwindow.addEventListener('pageshow', event => { if (event.persisted) refreshAccount(); });\nawait refreshAccount();\n"
+
 
 def render_updates(public):
     originals = {name: (public/name).read_bytes() for name in ('app.mjs','login.html','style.css')}
@@ -153,6 +155,16 @@ def render_clean_admin_updates(public):
                       'admin.html':html.encode(),'admin-ui.mjs':app.encode()}
 
 
+
+def render_logout_redirect_updates(public):
+    original=(public/'app.mjs').read_bytes()
+    if hashlib.sha256(original).hexdigest()!='c7ffcbb177049a18ffbac6994503a074a048ff21c6d0f969cef936634d29fae1':
+        raise RuntimeError('Unexpected home UI version; no files were changed')
+    app=original.decode()
+    start=app.index('async function refreshAccount(){')
+    return {'app.mjs':original},{'app.mjs':(app[:start]+LOGOUT_TAIL).encode()}
+
+
 def install(public, contents, metadata):
     for name, data in contents.items():
         target = public/name
@@ -182,6 +194,7 @@ def main():
     mode.add_argument('--planned-footer',action='store_true')
     mode.add_argument('--top-cards',action='store_true')
     mode.add_argument('--clean-admin',action='store_true')
+    mode.add_argument('--logout-redirect',action='store_true')
     args=parser.parse_args()
     if os.geteuid()!=0 or socket.gethostname()!=args.expected_host:
         raise SystemExit('STOP: Run as root on the expected HUB host.')
@@ -191,7 +204,7 @@ def main():
     mounts=[m for m in info['Mounts'] if m['Destination']=='/hub-sso']
     if len(mounts)!=1:raise RuntimeError('Unexpected HUB source mount')
     public=Path(mounts[0]['Source'])/'public'
-    render=render_clean_admin_updates if args.clean_admin else render_top_cards_updates if args.top_cards else render_planned_footer_updates if args.planned_footer else render_launcher_updates if args.launcher_home else render_sidebar_updates if args.sidebar_toggle else render_updates
+    render=render_logout_redirect_updates if args.logout_redirect else render_clean_admin_updates if args.clean_admin else render_top_cards_updates if args.top_cards else render_planned_footer_updates if args.planned_footer else render_launcher_updates if args.launcher_home else render_sidebar_updates if args.sidebar_toggle else render_updates
     originals,updated=render(public)
     metadata={name:(public/name).stat() for name in originals}
     recovery=Path(tempfile.mkdtemp(prefix='hub-ui-cards-',dir=args.backup_root))
@@ -206,7 +219,9 @@ def main():
     finally:check.unlink(missing_ok=True)
     try:
         install(public,updated,metadata)
-        if args.clean_admin:
+        if args.logout_redirect:
+            probes=(('/app.mjs',b'function showLogin()'),)
+        elif args.clean_admin:
             probes=(('/admin',b'hub-admin'),('/admin-ui.mjs',b'function auditChanges'),('/style.css',b'HUB clean admin and readable audit v1'))
         elif args.top_cards:
             probes=(('/app.mjs',b'planned.textContent'),('/style.css',b'HUB top-aligned cards v1'))
@@ -226,7 +241,8 @@ def main():
         install(public,originals,metadata)
         print('ROLLBACK COMPLETE: previous UI restored.')
         raise
-    if args.clean_admin: print('PASS: admin sidebar removed and audit history formatted for reading.')
+    if args.logout_redirect: print('PASS: HUB logout now redirects directly to the login page.')
+    elif args.clean_admin: print('PASS: admin sidebar removed and audit history formatted for reading.')
     elif args.top_cards: print('PASS: top-aligned cards with spacing and planned-text footer deployed.')
     elif args.planned_footer: print('PASS: planned modules moved to bottom-left text; active cards preserved.')
     elif args.launcher_home: print('PASS: centered three-column HUB home deployed; all module entries preserved.')
