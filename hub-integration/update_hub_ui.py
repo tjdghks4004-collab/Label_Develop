@@ -24,6 +24,9 @@ LAUNCHER_INDEX = '<!doctype html>\n<html lang="ko">\n<head>\n  <meta charset="ut
 LAUNCHER_RENDER = "function render() {\n  const grid = document.querySelector('#modules');\n  grid.replaceChildren();\n  for (const module of modules) {\n    const accessible = !!module.url && !!account && allowed(account, module.id);\n    const card = accessible ? systemLink(module, 'module-card module-link', '') : element('article', module.url ? 'module-card module-locked' : 'module-card module-planned');\n    card.replaceChildren();\n    card.dataset.module = module.id;\n    if (!accessible) card.setAttribute('aria-disabled', 'true');\n    const top = element('div', 'module-top');\n    const mark = element('span', 'module-icon');\n    if (iconPaths[module.id]) mark.append(icon(module.id));\n    else { mark.textContent = module.icon; mark.setAttribute('aria-hidden', 'true'); }\n    top.append(mark, element('h3', '', module.name));\n    const footer = element('div', 'card-footer');\n    footer.append(element('span', '', !module.url ? '개발 예정' : accessible ? '바로가기' : '권한 없음'));\n    if (accessible) { const arrow = element('span', 'card-arrow', '↗'); arrow.setAttribute('aria-hidden', 'true'); footer.append(arrow); }\n    card.append(top, element('p', 'module-description', module.description), footer);\n    grid.append(card);\n  }\n}\nrender();\n"
 LAUNCHER_CSS = '/* HUB centered launcher v1 */\nbody.hub-launcher:has(#modules) .workspace { margin-left:0; padding:0 28px; }\nbody.hub-launcher:has(#modules) .header { height:68px; max-width:1440px; margin:0 auto; border-bottom:0; }\nbody.hub-launcher:has(#modules) .brand { font-size:18px; padding:0; }\nbody.hub-launcher:has(#modules) #main { width:100%; max-width:1080px; min-height:calc(100svh - 68px); margin:0 auto; padding:28px 0; display:flex; flex-direction:column; justify-content:center; gap:20px; }\nbody.hub-launcher:has(#modules) .module-grid { flex:none; grid-template-columns:repeat(3,minmax(0,1fr)); grid-auto-rows:minmax(158px,auto); gap:16px; }\nbody.hub-launcher:has(#modules) .module-card:last-child:nth-child(3n+1) { grid-column:2; }\nbody.hub-launcher:has(#modules) .module-card { min-height:158px; padding:20px; border-radius:14px; }\nbody.hub-launcher:has(#modules) .module-top { flex-direction:row; align-items:center; gap:12px; }\nbody.hub-launcher:has(#modules) .module-icon { width:36px; height:36px; flex-basis:36px; font-size:20px; }\nbody.hub-launcher:has(#modules) .module-card h3 { font-size:16px; }\nbody.hub-launcher:has(#modules) .module-description { margin:12px 0 18px; font-size:12px; }\nbody.hub-launcher:has(#modules) .card-footer { font-size:11px; }\nbody.hub-launcher:has(#modules) .module-planned { background:#edf0f3; border:1px dashed #d4dbe3; color:#85909d; cursor:not-allowed; box-shadow:none; }\nbody.hub-launcher:has(#modules) .module-planned .module-icon { background:#e5e9ee; border-color:#d9dfe7; color:#929ba6; }\nbody.hub-launcher:has(#modules) .module-planned .module-description,body.hub-launcher:has(#modules) .module-planned .card-footer { color:#8994a1; }\nbody.hub-launcher:has(#modules) .module-planned:hover { border-color:#d4dbe3; box-shadow:none; }\nbody.hub-launcher:has(#modules) #permission-notice { margin:0; }\n@media(max-width:760px) {\n body.hub-launcher:has(#modules) .workspace { padding-inline:14px; }\n body.hub-launcher:has(#modules) .header { height:auto; min-height:64px; gap:12px; padding-block:12px; }\n body.hub-launcher:has(#modules) #main { min-height:calc(100svh - 64px); padding:18px 0; }\n body.hub-launcher:has(#modules) .module-grid { gap:10px; }\n body.hub-launcher:has(#modules) .module-card { padding:12px; }\n body.hub-launcher:has(#modules) .module-top { flex-direction:column; align-items:flex-start; gap:10px; }\n body.hub-launcher:has(#modules) .module-card h3 { font-size:13px; overflow-wrap:anywhere; }\n body.hub-launcher:has(#modules) .module-description { font-size:11px; }\n}\n'
 
+PLANNED_FOOTER = '    <footer class="launcher-planned" aria-label="개발 예정 업무"><span>개발 예정</span><p id="planned-text"></p></footer>'
+PLANNED_FOOTER_CSS = '/* HUB planned items footer v1 */\nbody.hub-launcher:has(#modules) .workspace { min-height:100svh; display:flex; flex-direction:column; }\nbody.hub-launcher:has(#modules) .header { width:100%; flex-shrink:0; }\nbody.hub-launcher:has(#modules) #main { flex:1; min-height:0; }\nbody.hub-launcher:has(#modules) .launcher-planned { flex-shrink:0; display:flex; align-items:baseline; gap:12px; padding:20px 0; color:#8994a1; font-size:12px; line-height:1.8; }\nbody.hub-launcher:has(#modules) .launcher-planned > span { flex-shrink:0; color:#778493; font-weight:600; }\nbody.hub-launcher:has(#modules) #planned-text { margin:0; overflow-wrap:anywhere; }\n@media(max-width:760px) { body.hub-launcher:has(#modules) .launcher-planned { gap:8px; font-size:11px; padding:16px 0; } }\n'
+
 
 def render_updates(public):
     originals = {name: (public/name).read_bytes() for name in ('app.mjs','login.html','style.css')}
@@ -77,6 +80,28 @@ def render_launcher_updates(public):
                       'index.html':LAUNCHER_INDEX.encode(),'app.mjs':app.encode()}
 
 
+
+def render_planned_footer_updates(public):
+    originals={name:(public/name).read_bytes() for name in ('app.mjs','index.html','style.css')}
+    expected={'app.mjs':'f8d5ea17927618e1b91d578a5c35b7f512898badee63855243872c9afef2141b',
+              'index.html':'a5c2a718e933da492238148546ac4620c19175acdb758385107fc1520831e486'}
+    for name,digest in expected.items():
+        if hashlib.sha256(originals[name]).hexdigest()!=digest:
+            raise RuntimeError('Unexpected launcher UI version: '+name+'; no files were changed')
+    app=originals['app.mjs'].decode()
+    old='  for (const module of modules) {'
+    new="  const planned = document.querySelector('#planned-text');\n  planned.textContent = modules.filter(module => !module.url).map(module => module.name).join(' · ');\n  for (const module of modules.filter(module => module.url)) {"
+    if app.count(old)!=1:raise RuntimeError('Unexpected module renderer')
+    app=app.replace(old,new)
+    index=originals['index.html'].decode()
+    if index.count('    </main>')!=1:raise RuntimeError('Unexpected launcher structure')
+    index=index.replace('    </main>','    </main>\n'+PLANNED_FOOTER)
+    style=originals['style.css'].decode()
+    if '/* HUB planned items footer v1 */' in style:raise RuntimeError('Planned footer already exists')
+    return originals,{'style.css':(style+'\n'+PLANNED_FOOTER_CSS).encode(),
+                      'index.html':index.encode(),'app.mjs':app.encode()}
+
+
 def install(public, contents, metadata):
     for name, data in contents.items():
         target = public/name
@@ -103,6 +128,7 @@ def main():
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument('--sidebar-toggle',action='store_true')
     mode.add_argument('--launcher-home',action='store_true')
+    mode.add_argument('--planned-footer',action='store_true')
     args=parser.parse_args()
     if os.geteuid()!=0 or socket.gethostname()!=args.expected_host:
         raise SystemExit('STOP: Run as root on the expected HUB host.')
@@ -112,7 +138,7 @@ def main():
     mounts=[m for m in info['Mounts'] if m['Destination']=='/hub-sso']
     if len(mounts)!=1:raise RuntimeError('Unexpected HUB source mount')
     public=Path(mounts[0]['Source'])/'public'
-    render=render_launcher_updates if args.launcher_home else render_sidebar_updates if args.sidebar_toggle else render_updates
+    render=render_planned_footer_updates if args.planned_footer else render_launcher_updates if args.launcher_home else render_sidebar_updates if args.sidebar_toggle else render_updates
     originals,updated=render(public)
     metadata={name:(public/name).stat() for name in originals}
     recovery=Path(tempfile.mkdtemp(prefix='hub-ui-cards-',dir=args.backup_root))
@@ -126,7 +152,9 @@ def main():
     finally:check.unlink(missing_ok=True)
     try:
         install(public,updated,metadata)
-        if args.launcher_home:
+        if args.planned_footer:
+            probes=(('/app.mjs',b'planned.textContent'),('/style.css',b'HUB planned items footer v1'))
+        elif args.launcher_home:
             probes=(('/app.mjs',b'card.dataset.module'),('/style.css',b'HUB centered launcher v1'))
         elif args.sidebar_toggle:
             probes=(('/account-ui.mjs',b'initializeSidebarToggle'),('/style.css',b'HUB sidebar toggle v1'))
@@ -140,7 +168,8 @@ def main():
         install(public,originals,metadata)
         print('ROLLBACK COMPLETE: previous UI restored.')
         raise
-    if args.launcher_home: print('PASS: centered three-column HUB home deployed; all module entries preserved.')
+    if args.planned_footer: print('PASS: planned modules moved to bottom-left text; active cards preserved.')
+    elif args.launcher_home: print('PASS: centered three-column HUB home deployed; all module entries preserved.')
     elif args.sidebar_toggle: print('PASS: sidebar hide/show control deployed.')
     else: print('PASS: full-screen card login and whole-card navigation deployed.')
     print('BACKUP:',recovery)
