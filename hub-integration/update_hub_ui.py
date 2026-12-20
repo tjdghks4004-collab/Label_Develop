@@ -35,6 +35,10 @@ ADMIN_CSS = '/* HUB clean admin and readable audit v1 */\nbody.hub-admin .worksp
 
 LOGOUT_TAIL = "let loggingOut = false;\nlet redirecting = false;\nfunction showLogin() {\n  if (redirecting) return;\n  redirecting = true;\n  account = null;\n  document.querySelector('#modules').replaceChildren();\n  location.replace('/login');\n}\nasync function refreshAccount() {\n  if (loggingOut || redirecting) return;\n  try {\n    const fresh = await currentSession();\n    if (loggingOut || redirecting) return;\n    account = fresh;\n    if (!account) { showLogin(); return; }\n    renderAccount(account);\n    const button = document.querySelector('#logout');\n    if (button) button.onclick = async () => {\n      if (loggingOut) return;\n      loggingOut = true;\n      button.disabled = true;\n      try { await logout(account); showLogin(); }\n      catch (error) { loggingOut = false; button.disabled = false; alert(error.message); }\n    };\n    document.querySelector('#permission-notice').hidden = account.user.role === 'master' || account.user.permissions.length > 0;\n    render();\n  } catch { renderAccount(null); }\n}\nlistenLogout(showLogin);\nwindow.addEventListener('focus', refreshAccount);\nwindow.addEventListener('pageshow', event => { if (event.persisted) refreshAccount(); });\nawait refreshAccount();\n"
 
+SIGNUP_LOGIN_JS = "import {currentSession,renderAccount} from './account-ui.mjs';\nconst $=selector=>document.querySelector(selector);\nlet register=false,submitting=false;\nconst usernameKey='scm-hub-remembered-username';\nconst usernameInput=$('#login-username');\nconst rememberUsername=$('#remember-username');\nconst rememberLogin=$('#remember-login');\nfunction storageUnavailable(){if(rememberUsername){rememberUsername.checked=false;rememberUsername.disabled=true;}if($('#remember-notice'))$('#remember-notice').hidden=false;}\nif(rememberUsername){\n  try{const saved=localStorage.getItem(usernameKey);if(saved&&saved.length>=3&&saved.length<=100){usernameInput.value=saved;rememberUsername.checked=true;}}catch{storageUnavailable();}\n  rememberUsername.addEventListener('change',()=>{if(!rememberUsername.checked)try{localStorage.removeItem(usernameKey);}catch{storageUnavailable();}});\n}\nconst target=new URLSearchParams(location.search).get('returnTo')||'/';\nconst returnTo=['/','/checklist','/admin','/launch/label','/launch/packing','/launch/logistics','/launch/checklist'].includes(target)||/^\\/sso\\/authorize\\?module=(label|packing|logistics)&state=[a-f0-9]{64}$/.test(target)?target:'/';\ntry{const session=await currentSession();renderAccount(session);if(session)location.replace(returnTo);}catch(error){$('#login-error').textContent=error.message;}\nfunction setBusy(busy){submitting=busy;for(const id of ['login-submit','signup-submit','login-switch'])$('#'+id).disabled=busy;}\n$('#login-switch').onclick=()=>{\n  if(submitting)return;\n  register=!register;\n  $('#signup-form').reset();\n  $('#login-password').value='';\n  $('#signup-username').value='';\n  $('#signup-password').value='';\n  $('#signup-password-confirm').value='';\n  $('#login-form').hidden=register;\n  $('#signup-form').hidden=!register;\n  $('#login-title').textContent=register?'계정 만들기':'로그인';\n  document.title=register?'계정 만들기 · SCM WORK':'로그인 · SCM WORK';\n  $('#login-description').textContent=register?'새 아이디와 비밀번호를 입력하세요. 업무 사용에는 관리자의 권한 부여가 필요합니다.':'SCM WORK 계정으로 로그인하세요.';\n  $('#login-switch').textContent=register?'로그인으로 돌아가기':'계정 만들기';\n  $('#login-error').textContent='';\n  (register?$('#signup-username'):usernameInput).focus();\n};\nasync function send(path,payload){const response=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const data=await response.json();if(!response.ok)throw Error(data.error);return data;}\n$('#login-form').onsubmit=async event=>{\n  event.preventDefault();if(submitting)return;setBusy(true);$('#login-error').textContent='';\n  try{\n    const payload={username:usernameInput.value,password:$('#login-password').value};\n    if(rememberLogin)payload.remember=rememberLogin.checked;\n    const data=await send('login',payload);\n    if(rememberUsername&&!rememberUsername.disabled)try{if(rememberUsername.checked)localStorage.setItem(usernameKey,data.user.username);else localStorage.removeItem(usernameKey);}catch{storageUnavailable();}\n    $('#login-password').value='';location.replace(returnTo);\n  }catch(error){$('#login-error').textContent=error.message;}finally{setBusy(false);}\n};\n$('#signup-form').onsubmit=async event=>{\n  event.preventDefault();if(submitting)return;$('#login-error').textContent='';\n  if($('#signup-password').value!==$('#signup-password-confirm').value){$('#login-error').textContent='새 비밀번호와 비밀번호 확인이 일치하지 않습니다.';$('#signup-password-confirm').focus();return;}\n  setBusy(true);\n  try{\n    const payload={username:$('#signup-username').value,password:$('#signup-password').value};\n    if(rememberLogin)payload.remember=false;\n    const data=await send('register',payload);\n    $('#signup-form').reset();$('#signup-form').hidden=true;$('#login-form').hidden=true;\n    $('#login-title').textContent='계정 생성 완료';document.title='계정 생성 완료 · SCM WORK';\n    $('#login-description').hidden=true;$('#created-username').textContent=data.user.username;\n    $('#signup-complete').hidden=false;$('#login-switch').hidden=true;\n  }catch(error){$('#login-error').textContent=error.message;}finally{setBusy(false);}\n};\n"
+SIGNUP_HTML = '<form id="signup-form" name="create-account" aria-labelledby="login-title" hidden>\n<label>새 아이디<input id="signup-username" name="new-username" autocomplete="off" placeholder="새 아이디 입력" minlength="3" maxlength="100" required></label>\n<label>새 비밀번호<input id="signup-password" name="new-password" type="password" autocomplete="new-password" placeholder="8자 이상 입력" minlength="8" maxlength="256" required></label>\n<label>비밀번호 확인<input id="signup-password-confirm" name="new-password-confirm" type="password" autocomplete="new-password" placeholder="새 비밀번호 다시 입력" minlength="8" maxlength="256" required></label>\n<button id="signup-submit" class="account-primary" type="submit">새 계정 만들기</button>\n</form>\n<section id="signup-complete" class="signup-complete" role="status" hidden><h2>계정이 만들어졌습니다.</h2><p><strong id="created-username"></strong> 계정으로 등록되었습니다.</p><p>업무 접근 권한은 관리자에게 요청해주세요.</p><a class="account-primary" href="/">업무 홈으로 이동</a></section>\n'
+SIGNUP_CSS = '/* HUB separate registration form v1 */\nbody:has(#login-form) .account-description { margin:-12px 0 24px; color:#778595; font-size:13px; line-height:1.8; }\nbody:has(#login-form) .signup-complete h2 { margin:0 0 14px; font-size:20px; }\nbody:has(#login-form) .signup-complete p { margin:10px 0; color:#647485; font-size:13px; line-height:1.8; }\nbody:has(#login-form) .signup-complete .account-primary { display:flex; align-items:center; justify-content:center; margin-top:26px; }\n'
+
 
 def render_updates(public):
     originals = {name: (public/name).read_bytes() for name in ('app.mjs','login.html','style.css')}
@@ -165,6 +169,25 @@ def render_logout_redirect_updates(public):
     return {'app.mjs':original},{'app.mjs':(app[:start]+LOGOUT_TAIL).encode()}
 
 
+
+def render_separate_signup_updates(public):
+    originals={name:(public/name).read_bytes() for name in ('login.mjs','login.html','style.css')}
+    versions={('c154cc5fc38a76b28ebb7e47e9c692639cf40d7aac837d89d82382f853ef96fc','f1cb99b2441478dd082b0eb17ac4f7a6e8867641b096a6c173a93f73f0000a25'),
+              ('0a574a78c58d14f018b4fe65007924d7b1ad15cf737682cce89b77ff7e9c3348','3523c2311a1e01707726d53e4bf108c68bf8c155154f0078e1c2826f305cd0fb')}
+    pair=tuple(hashlib.sha256(originals[name]).hexdigest() for name in ('login.mjs','login.html'))
+    if pair not in versions:raise RuntimeError('Unexpected login UI version; no files were changed')
+    html=originals['login.html'].decode()
+    html=html.replace('<h1 id="login-title">로그인</h1>','<h1 id="login-title" aria-live="polite">로그인</h1><p id="login-description" class="account-description">SCM WORK 계정으로 로그인하세요.</p>')
+    html=html.replace('<form id="login-form">','<form id="login-form" name="hub-login" aria-labelledby="login-title">')
+    anchor='</form><p id="login-error"'
+    if html.count(anchor)!=1:raise RuntimeError('Unexpected login form structure')
+    html=html.replace(anchor,'</form>'+SIGNUP_HTML+'<p id="login-error"')
+    style=originals['style.css'].decode()
+    if '/* HUB separate registration form v1 */' in style:raise RuntimeError('Separate signup already exists')
+    return originals,{'style.css':(style+'\n'+SIGNUP_CSS).encode(),
+                      'login.html':html.encode(),'login.mjs':SIGNUP_LOGIN_JS.encode()}
+
+
 def install(public, contents, metadata):
     for name, data in contents.items():
         target = public/name
@@ -195,6 +218,7 @@ def main():
     mode.add_argument('--top-cards',action='store_true')
     mode.add_argument('--clean-admin',action='store_true')
     mode.add_argument('--logout-redirect',action='store_true')
+    mode.add_argument('--separate-signup',action='store_true')
     args=parser.parse_args()
     if os.geteuid()!=0 or socket.gethostname()!=args.expected_host:
         raise SystemExit('STOP: Run as root on the expected HUB host.')
@@ -204,7 +228,7 @@ def main():
     mounts=[m for m in info['Mounts'] if m['Destination']=='/hub-sso']
     if len(mounts)!=1:raise RuntimeError('Unexpected HUB source mount')
     public=Path(mounts[0]['Source'])/'public'
-    render=render_logout_redirect_updates if args.logout_redirect else render_clean_admin_updates if args.clean_admin else render_top_cards_updates if args.top_cards else render_planned_footer_updates if args.planned_footer else render_launcher_updates if args.launcher_home else render_sidebar_updates if args.sidebar_toggle else render_updates
+    render=render_separate_signup_updates if args.separate_signup else render_logout_redirect_updates if args.logout_redirect else render_clean_admin_updates if args.clean_admin else render_top_cards_updates if args.top_cards else render_planned_footer_updates if args.planned_footer else render_launcher_updates if args.launcher_home else render_sidebar_updates if args.sidebar_toggle else render_updates
     originals,updated=render(public)
     metadata={name:(public/name).stat() for name in originals}
     recovery=Path(tempfile.mkdtemp(prefix='hub-ui-cards-',dir=args.backup_root))
@@ -213,13 +237,15 @@ def main():
     check=public/'.ui-check.mjs'
     if check.exists():raise RuntimeError('UI syntax-check file already exists')
     try:
-        script_name='admin-ui.mjs' if args.clean_admin else 'account-ui.mjs' if args.sidebar_toggle else 'app.mjs'
+        script_name='login.mjs' if args.separate_signup else 'admin-ui.mjs' if args.clean_admin else 'account-ui.mjs' if args.sidebar_toggle else 'app.mjs'
         check.write_bytes(updated[script_name]);check.chmod(0o644)
         run(['docker','exec',ids[0],'node','--check','/hub-sso/public/.ui-check.mjs'])
     finally:check.unlink(missing_ok=True)
     try:
         install(public,updated,metadata)
-        if args.logout_redirect:
+        if args.separate_signup:
+            probes=(('/login',b'id="signup-form"'),('/login.mjs',b'signup-password-confirm'),('/style.css',b'HUB separate registration form v1'))
+        elif args.logout_redirect:
             probes=(('/app.mjs',b'function showLogin()'),)
         elif args.clean_admin:
             probes=(('/admin',b'hub-admin'),('/admin-ui.mjs',b'function auditChanges'),('/style.css',b'HUB clean admin and readable audit v1'))
@@ -241,7 +267,8 @@ def main():
         install(public,originals,metadata)
         print('ROLLBACK COMPLETE: previous UI restored.')
         raise
-    if args.logout_redirect: print('PASS: HUB logout now redirects directly to the login page.')
+    if args.separate_signup: print('PASS: separate blank signup form, password confirmation, and account-created screen deployed.')
+    elif args.logout_redirect: print('PASS: HUB logout now redirects directly to the login page.')
     elif args.clean_admin: print('PASS: admin sidebar removed and audit history formatted for reading.')
     elif args.top_cards: print('PASS: top-aligned cards with spacing and planned-text footer deployed.')
     elif args.planned_footer: print('PASS: planned modules moved to bottom-left text; active cards preserved.')
