@@ -188,6 +188,24 @@ def render_separate_signup_updates(public):
                       'login.html':html.encode(),'login.mjs':SIGNUP_LOGIN_JS.encode()}
 
 
+
+def render_admin_logout_updates(public):
+    original=(public/'admin-ui.mjs').read_bytes()
+    versions={'9a18004cb90592b84391a5f0b3e64c00bc31467ae045de61be41555cb908c3ab',
+              'eedab231da7d5eedeb9c5a4e95d349bde8ebe70dddf0d07779e1cade1a1e5cd6'}
+    if hashlib.sha256(original).hexdigest() not in versions:
+        raise RuntimeError('Unexpected admin UI version; no files were changed')
+    app=original.decode()
+    old="await logout(session);location.replace('/');"
+    listener="listenLogout(()=>location.replace('/login?returnTo=%2Fadmin'));"
+    if app.count(old)!=2 or app.count(listener)!=1:raise RuntimeError('Unexpected admin logout handlers')
+    redirect="let logoutRedirecting=false;function logoutToLogin(){if(logoutRedirecting)return;logoutRedirecting=true;location.replace('/login');}\n"
+    app=app.replace('function header(){',redirect+'function header(){',1)
+    app=app.replace(old,"await logout(session);logoutToLogin();")
+    app=app.replace(listener,"listenLogout(logoutToLogin);")
+    return {'admin-ui.mjs':original},{'admin-ui.mjs':app.encode()}
+
+
 def install(public, contents, metadata):
     for name, data in contents.items():
         target = public/name
@@ -219,6 +237,7 @@ def main():
     mode.add_argument('--clean-admin',action='store_true')
     mode.add_argument('--logout-redirect',action='store_true')
     mode.add_argument('--separate-signup',action='store_true')
+    mode.add_argument('--admin-logout-home',action='store_true')
     args=parser.parse_args()
     if os.geteuid()!=0 or socket.gethostname()!=args.expected_host:
         raise SystemExit('STOP: Run as root on the expected HUB host.')
@@ -228,7 +247,7 @@ def main():
     mounts=[m for m in info['Mounts'] if m['Destination']=='/hub-sso']
     if len(mounts)!=1:raise RuntimeError('Unexpected HUB source mount')
     public=Path(mounts[0]['Source'])/'public'
-    render=render_separate_signup_updates if args.separate_signup else render_logout_redirect_updates if args.logout_redirect else render_clean_admin_updates if args.clean_admin else render_top_cards_updates if args.top_cards else render_planned_footer_updates if args.planned_footer else render_launcher_updates if args.launcher_home else render_sidebar_updates if args.sidebar_toggle else render_updates
+    render=render_admin_logout_updates if args.admin_logout_home else render_separate_signup_updates if args.separate_signup else render_logout_redirect_updates if args.logout_redirect else render_clean_admin_updates if args.clean_admin else render_top_cards_updates if args.top_cards else render_planned_footer_updates if args.planned_footer else render_launcher_updates if args.launcher_home else render_sidebar_updates if args.sidebar_toggle else render_updates
     originals,updated=render(public)
     metadata={name:(public/name).stat() for name in originals}
     recovery=Path(tempfile.mkdtemp(prefix='hub-ui-cards-',dir=args.backup_root))
@@ -237,13 +256,15 @@ def main():
     check=public/'.ui-check.mjs'
     if check.exists():raise RuntimeError('UI syntax-check file already exists')
     try:
-        script_name='login.mjs' if args.separate_signup else 'admin-ui.mjs' if args.clean_admin else 'account-ui.mjs' if args.sidebar_toggle else 'app.mjs'
+        script_name='login.mjs' if args.separate_signup else 'admin-ui.mjs' if args.clean_admin or args.admin_logout_home else 'account-ui.mjs' if args.sidebar_toggle else 'app.mjs'
         check.write_bytes(updated[script_name]);check.chmod(0o644)
         run(['docker','exec',ids[0],'node','--check','/hub-sso/public/.ui-check.mjs'])
     finally:check.unlink(missing_ok=True)
     try:
         install(public,updated,metadata)
-        if args.separate_signup:
+        if args.admin_logout_home:
+            probes=(('/admin-ui.mjs',b'listenLogout(logoutToLogin)'),)
+        elif args.separate_signup:
             probes=(('/login',b'id="signup-form"'),('/login.mjs',b'signup-password-confirm'),('/style.css',b'HUB separate registration form v1'))
         elif args.logout_redirect:
             probes=(('/app.mjs',b'function showLogin()'),)
@@ -267,7 +288,8 @@ def main():
         install(public,originals,metadata)
         print('ROLLBACK COMPLETE: previous UI restored.')
         raise
-    if args.separate_signup: print('PASS: separate blank signup form, password confirmation, and account-created screen deployed.')
+    if args.admin_logout_home: print('PASS: admin logout opens a fresh login and subsequent sign-in starts at work home.')
+    elif args.separate_signup: print('PASS: separate blank signup form, password confirmation, and account-created screen deployed.')
     elif args.logout_redirect: print('PASS: HUB logout now redirects directly to the login page.')
     elif args.clean_admin: print('PASS: admin sidebar removed and audit history formatted for reading.')
     elif args.top_cards: print('PASS: top-aligned cards with spacing and planned-text footer deployed.')
